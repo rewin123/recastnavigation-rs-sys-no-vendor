@@ -10,14 +10,15 @@ fn main() {
   let lib_destination;
   let include_dirs;
   let defines;
-  if env::var("RECAST_NO_VENDOR").unwrap_or("false".into()) == "true" {
-    (lib_destination, include_dirs, defines) = find_recast().unwrap();
-  } else if env::var("RECAST_VENDOR").unwrap_or("false".into()) == "true" {
-    (lib_destination, include_dirs, defines) = build_recast();
-  } else {
-    (lib_destination, include_dirs, defines) =
-      find_recast().unwrap_or_else(|| build_recast());
-  }
+  // if env::var("RECAST_NO_VENDOR").unwrap_or("false".into()) == "true" {
+  //   (lib_destination, include_dirs, defines) = find_recast().unwrap();
+  // } else if env::var("RECAST_VENDOR").unwrap_or("false".into()) == "true" {
+  //   (lib_destination, include_dirs, defines) = build_recast();
+  // } else {
+  //   (lib_destination, include_dirs, defines) =
+  //     find_recast().unwrap_or_else(|| build_recast());
+  // }
+  (lib_destination, include_dirs, defines) = build_recast();
 
   link_cpp_std();
 
