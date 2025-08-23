@@ -1,6 +1,8 @@
 use std::{collections::HashMap, env, path::PathBuf};
 
 use cmake::Config;
+use std::fs;
+use std::io;
 
 fn main() {
   println!("cargo:rerun-if-env-changed=PROFILE");
@@ -208,6 +210,7 @@ fn generate_recast_bindings(
           .iter()
           .map(|include_dir| format!("-I{}", include_dir.display())),
       )
+      .clang_args(msvc_clang_args())
       .clang_args(defines.iter().map(|(name, value)| match value {
         Some(value) => format!("-D{}={}", name, value),
         None => format!("-D{}", name),
@@ -371,6 +374,7 @@ fn generate_inline_bindings(
         .iter()
         .map(|include_dir| format!("-I{}", include_dir.display())),
     )
+    .clang_args(msvc_clang_args())
     .clang_args(defines.iter().map(|(name, value)| match value {
       Some(value) => format!("-D{}={}", name, value),
       None => format!("-D{}", name),
@@ -424,4 +428,96 @@ fn link_cpp_std() {
   if let Some(cpp_std) = cpp_std {
     println!("cargo:rustc-link-lib={}", cpp_std);
   }
+}
+
+// Returns extra clang arguments so that bindgen running on Windows MSVC can
+// find the MSVC and Windows SDK headers (e.g. stddef.h, windows.h, ucrt, etc.).
+fn msvc_clang_args() -> Vec<String> {
+  let target = env::var("TARGET").unwrap_or_default();
+  if !target.contains("msvc") {
+    return Vec::new();
+  }
+
+  let mut args: Vec<String> = Vec::new();
+
+  // MSVC headers
+  if let Some(msvc_include) = find_msvc_include_dir() {
+    args.push(format!("-isystem{}", msvc_include.display()));
+  }
+
+  // Windows SDK headers (ucrt, shared, um, winrt)
+  if let Some((sdk_include_root, _sdk_version)) = find_windows_sdk_include_root() {
+    for sub in ["ucrt", "shared", "um", "winrt"] {
+      let p = sdk_include_root.join(sub);
+      if p.is_dir() {
+        args.push(format!("-isystem{}", p.display()));
+      }
+    }
+  }
+
+  args
+}
+
+fn find_msvc_include_dir() -> Option<PathBuf> {
+  // Prefer environment from a developer prompt if available
+  if let Ok(vctools) = env::var("VCToolsInstallDir") {
+    let inc = PathBuf::from(vctools).join("include");
+    if inc.is_dir() {
+      return Some(inc);
+    }
+  }
+
+  // Otherwise, try common Visual Studio 2022 locations
+  let candidates = [
+    "C:/Program Files/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC",
+    "C:/Program Files/Microsoft Visual Studio/2022/Community/VC/Tools/MSVC",
+    "C:/Program Files/Microsoft Visual Studio/2022/Professional/VC/Tools/MSVC",
+    "C:/Program Files/Microsoft Visual Studio/2022/Enterprise/VC/Tools/MSVC",
+  ];
+
+  for root in candidates.iter() {
+    let root = PathBuf::from(root);
+    if !root.is_dir() { continue; }
+    if let Ok(mut entries) = fs::read_dir(&root) {
+      let mut versions: Vec<PathBuf> = Vec::new();
+      while let Some(Ok(e)) = entries.next() { versions.push(e.path()); }
+      versions.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+      for ver in versions {
+        let inc = ver.join("include");
+        if inc.is_dir() { return Some(inc); }
+      }
+    }
+  }
+
+  None
+}
+
+fn find_windows_sdk_include_root() -> Option<(PathBuf, String)> {
+  // Try WindowsSdkDir env var
+  if let Ok(dir) = env::var("WindowsSdkDir") {
+    let include_root = PathBuf::from(dir).join("Include");
+    if let Some((p, v)) = pick_latest_version_dir(&include_root).ok()? {
+      return Some((p, v));
+    }
+  }
+
+  // Fallback to well-known path
+  let include_root = PathBuf::from("C:/Program Files (x86)/Windows Kits/10/Include");
+  if let Some((p, v)) = pick_latest_version_dir(&include_root).ok()? {
+    return Some((p, v));
+  }
+
+  None
+}
+
+fn pick_latest_version_dir(root: &PathBuf) -> io::Result<Option<(PathBuf, String)>> {
+  if !root.is_dir() { return Ok(None); }
+  let mut dirs: Vec<(String, PathBuf)> = Vec::new();
+  for entry in fs::read_dir(root)? { if let Ok(e) = entry { let p = e.path(); if p.is_dir() {
+      if let Some(name) = p.file_name().and_then(|s| s.to_str()) { dirs.push((name.to_string(), p)); }
+  }}}
+  if dirs.is_empty() { return Ok(None); }
+  dirs.sort_by(|a, b| b.0.cmp(&a.0));
+  let (name, path) = dirs.remove(0);
+  Ok(Some((path, name)))
 }
